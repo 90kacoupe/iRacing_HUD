@@ -314,7 +314,7 @@ class Lmp2Layout(Layout):
     front (upper) and rear (lower) wheel. iRacing gives no wheel speeds, so the lockup lights
     stay dark; TC is estimated (see DashState.tc_active). All six are green on the limiter
     (as in the user's screenshot). Fuel and the bottom row follow iRacing's P217
-    manual: LIVE FUEL = fuel in the tank, LAP FUEL = laps of fuel left, SLIP = TC slip,
+    manual: LIVE FUEL = fuel in the tank, LAP FUEL = laps of fuel left, SLIP = TC slip (TC2),
     EPS = power steering (pit change only), TPS = throttle shape, ENG = engine mode,
     GAIN = TC gain.
     """
@@ -327,8 +327,9 @@ class Lmp2Layout(Layout):
 
     # Which dc… variable feeds each setting box (first match wins; "-" if the car has none).
     CONTROLS = {
-        "slip": r"^dcTractionControl$",
-        "gain": r"^dcTractionControl2$|TCGain|TractionControlGain",
+        # iRacing's black box: Gain = TC1 (dcTractionControl), Slip = TC2 (dcTractionControl2)
+        "slip": r"^dcTractionControl2$",
+        "gain": r"^dcTractionControl$",
         "tps": r"^dcThrottleShape$|ThrottleMap",
         "eps": r"PowerSteer|Steering",
         "eng": r"EngineMode|EngineMap|FuelMixture|EnginePower",
