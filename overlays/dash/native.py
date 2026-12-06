@@ -210,6 +210,14 @@ class Layout:
     CONTROL_FIXED = {}     # value key -> text when the car has no such variable
     SIDE_LEDS = ()         # extra round lights (x, y, size) in canvas coordinates, after the shift lights
 
+    DASH_PAGES = {}        # the car's dcDashPage value -> page name (others: "main")
+
+    @classmethod
+    def page_for(cls, d):
+        """The page to show when not on the pit limiter: follows the car's Display page."""
+        v = _num(d.get("dcDashPage"))
+        return cls.DASH_PAGES.get(int(v), "main") if math.isfinite(v) else "main"
+
     @classmethod
     def side_led_colors(cls, d, state):
         """Colours of SIDE_LEDS for data `d` (d=None: waiting for iRacing)."""
@@ -336,6 +344,10 @@ class Lmp2Layout(Layout):
     }
     CONTROL_FIXED = {"eng": "1"}     # P217: engine mode isn't reported and can't be changed
 
+    # Black box "Display page": Race1 / Race2. ASSUMED 0 = Race1, 1 = Race2 (unconfirmed;
+    # the debug view shows dcDashPage). Unknown values show Race1.
+    DASH_PAGES = {0: "main", 1: "race2"}
+
     # left cluster: outer TC, inner LF (upper) / LR (lower); right cluster mirrored
     SIDE_LEDS = ((16, 22, 20), (40, 3, 20), (40, 41, 20), (766, 22, 20), (742, 3, 20), (742, 41, 20))
 
@@ -405,6 +417,45 @@ Lmp2Layout.pages = {
         label(496, 204, "LAST", w=294, align="r", size=19, color=L2.MAG, italic=True),
         value("last_ms", 496, 222, 60, w=294, align="r", spacing=1),
         # settings row
+        line(12, 326, 776, 2, "#cfcfcf"),
+        *Lmp2Layout._setting("slip", "SLIP", 112, "#d02828"),
+        *Lmp2Layout._setting("eps", "EPS", 244, "#d0c020"),
+        *Lmp2Layout._setting("tps", "TPS", 376, "#e8a0c0"),
+        *Lmp2Layout._setting("eng", "ENG", 506, "#3a48d8"),
+        *Lmp2Layout._setting("gain", "GAIN", 636, "#2aa040"),
+    ],
+    "race2": [
+        Box(0, 0, 800, 443, fill="#060606", radius=6),
+        # BRAKES: line pressure front/rear, balance, brake temps (not in iRacing's data: "-")
+        label(0, 2, "BRAKES", w=308, align="c", size=22, color="#d03a30"),
+        line(0, 34, 308, 2), line(0, 168, 308, 2), line(0, 321, 308, 2),
+        line(146, 36, 3, 132, "#d02828"),
+        value("bp_label", 8, 40, 15, color="#d03a30", spacing=0, italic=True),
+        value("bp_front", 0, 62, 36, w=146, align="c", spacing=0),
+        value("bp_rear", 0, 112, 36, w=146, align="c", spacing=0),
+        label(160, 40, "BALANCE", size=15, color="#d03a30", italic=True),
+        value("bias", 149, 76, 54, w=159, align="c", spacing=1),
+        value("btfl", 0, 182, 38, w=154, align="c", spacing=0),
+        value("btfr", 154, 182, 38, w=154, align="c", spacing=0),
+        value("t_unit", 0, 228, 26, w=308, align="c", color="#d03a30", spacing=0),
+        value("btrl", 0, 264, 38, w=154, align="c", spacing=0),
+        value("btrr", 154, 264, 38, w=154, align="c", spacing=0),
+        # gear
+        *Lmp2Layout._gear_box(308, 188, 323),
+        # TIRES: pressures, temperatures
+        label(496, 2, "TIRES", w=304, align="c", size=22, color="#d8b830"),
+        line(496, 34, 304, 2), line(496, 168, 304, 2), line(496, 321, 304, 2),
+        value("tfl2", 496, 42, 38, w=148, align="c", spacing=0),
+        value("tfr2", 648, 42, 38, w=152, align="c", spacing=0),
+        value("tp_unit", 496, 88, 26, w=304, align="c", color="#d89a2a", spacing=0),
+        value("trl2", 496, 120, 38, w=148, align="c", spacing=0),
+        value("trr2", 648, 120, 38, w=152, align="c", spacing=0),
+        value("ttfl", 496, 182, 38, w=148, align="c", spacing=0),
+        value("ttfr", 648, 182, 38, w=152, align="c", spacing=0),
+        value("t_unit", 496, 228, 26, w=304, align="c", color="#d89a2a", spacing=0),
+        value("ttrl", 496, 264, 38, w=148, align="c", spacing=0),
+        value("ttrr", 648, 264, 38, w=152, align="c", spacing=0),
+        # settings row, as Race1
         line(12, 326, 776, 2, "#cfcfcf"),
         *Lmp2Layout._setting("slip", "SLIP", 112, "#d02828"),
         *Lmp2Layout._setting("eps", "EPS", 244, "#d0c020"),
@@ -542,13 +593,23 @@ class DashState:
             "throttle": fixed(g("ThrottlePct"), 0),
             "clutch": fixed(g("ClutchPct"), 0),
             "ect_label": "ECT (°F)" if g("Units") == "imperial" else "ECT (°C)",
+            "bp_front": fixed(g("BrakePressFront"), 0 if g("Units") == "imperial" else 1),
+            "bp_rear": fixed(g("BrakePressRear"), 0 if g("Units") == "imperial" else 1),
+            "bp_label": "PRESS (psi)" if g("Units") == "imperial" else "PRESS (bar)",
+            "tp_unit": "psi" if g("Units") == "imperial" else "kPa",
+            "t_unit": "°F" if g("Units") == "imperial" else "°C",
+            "tfl2": fixed(g("TyrePressureFrontLeft"), 2), "tfr2": fixed(g("TyrePressureFrontRight"), 2),
+            "trl2": fixed(g("TyrePressureRearLeft"), 2), "trr2": fixed(g("TyrePressureRearRight"), 2),
+            "ttfl": fixed(g("TyreTempFrontLeft"), 0), "ttfr": fixed(g("TyreTempFrontRight"), 0),
+            "ttrl": fixed(g("TyreTempRearLeft"), 0), "ttrr": fixed(g("TyreTempRearRight"), 0),
+            "btfl": "-", "btfr": "-", "btrl": "-", "btrr": "-",     # brake temps: not in iRacing's data
         }
         for key, name in self._control_names(d, layout).items():
             vals[key] = map_value(g(name)) if name else layout.CONTROL_FIXED.get(key, "-")
         colors = {"rain": RAIN_ON if rain_on else RAIN_OFF}
         if vals["diff"]:
             colors["diff"] = DIFF_FASTER if delta < 0 else DIFF_SLOWER
-        page = "pit" if _num(g("PitLimiter")) > 0 else "main"
+        page = "pit" if _num(g("PitLimiter")) > 0 else layout.page_for(d)
         leds = self._leds(rpm, _num(g("DriverCarSLFirstRPM")), _num(g("DriverCarSLLastRPM")),
                           _num(g("DriverCarSLBlinkRPM")), _num(g("MaxRpm")), layout, now)
         if layout.SIDE_LEDS:

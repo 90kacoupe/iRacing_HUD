@@ -67,6 +67,8 @@ The P217's three lights each side of the shift lights: the outer one is traction
 while TC cuts in, estimated from the throttle the car uses dropping below your pedal), the inner
 two are wheel lockup, which stay dark (iRacing gives no wheel speeds). All six are green on the
 pit limiter.
+The LMP2 overlay follows the black box's **Display page** (Race1 / Race2), and switches to the
+pit page on the limiter. Race2's brake temperatures show "-" (iRacing doesn't report them).
 
 ## Moving things
 - **Dash:** drag it to move, mouse wheel to resize. Right-click it for more.

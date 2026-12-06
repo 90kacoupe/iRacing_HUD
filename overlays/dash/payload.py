@@ -12,7 +12,9 @@ VARS = ("DisplayUnits", "Gear", "Speed", "FuelLevel", "OilPress", "WaterTemp",
         "LapDeltaToSessionBestLap", "LapDeltaToSessionBestLap_OK", "RPM", "LapLastLapTime",
         "LapBestLapTime", "LapCompleted", "dcTractionControl", "dcThrottleShape",
         "IsOnTrack", "IsReplayPlaying", "EngineWarnings", "dcBrakeBias", "Throttle",
-        "OilTemp", "LapCurrentLapTime", "Clutch", "ThrottleRaw")
+        "OilTemp", "LapCurrentLapTime", "Clutch", "ThrottleRaw",
+        "LFbrakeLinePress", "RFbrakeLinePress", "LRbrakeLinePress", "RRbrakeLinePress") + tuple(
+        f"{w}temp{z}" for w in ("LF", "RF", "LR", "RR") for z in ("CL", "CM", "CR"))
 
 
 def build_payload(frame, units_setting="auto"):
@@ -67,6 +69,15 @@ def build_data(frame, units_setting="auto"):
     oil_t, clutch = v("OilTemp"), v("Clutch")
     data["OilTemperature"] = None if oil_t is None else (oil_t * 9 / 5 + 32 if imp else oil_t)
     data["CurrentLapTime"] = v("LapCurrentLapTime")
+    def avg(*names):
+        vals = [x for x in (v(n) for n in names) if x is not None]
+        return sum(vals) / len(vals) if vals else None
+    front, rear = avg("LFbrakeLinePress", "RFbrakeLinePress"), avg("LRbrakeLinePress", "RRbrakeLinePress")
+    data["BrakePressFront"] = None if front is None else front * (14.5038 if imp else 1)   # bar -> psi
+    data["BrakePressRear"] = None if rear is None else rear * (14.5038 if imp else 1)
+    for key, w in (("FrontLeft", "LF"), ("FrontRight", "RF"), ("RearLeft", "LR"), ("RearRight", "RR")):
+        t = avg(f"{w}tempCL", f"{w}tempCM", f"{w}tempCR")          # carcass, across the tyre, °C
+        data["TyreTemp" + key] = None if t is None else (t * 9 / 5 + 32 if imp else t)
     raw = v("ThrottleRaw")
     data["ThrottleRawPct"] = None if raw is None else raw * 100        # the pedal, before TC/limiter
     data["ClutchPct"] = None if clutch is None else (1 - clutch) * 100   # pedal pressed, %
