@@ -18,8 +18,8 @@ from core import winutil
 from core.server import json_response, redirect
 from overlays import base
 from .cars_ui import CarDashList
-from .native import (DEMO_LAYOUT, STARTER_CARS, USE_DEFAULT, DashState, DemoDash, NativeDash,
-                     debug_lines, layout_for)
+from .native import (DASH_LAYOUTS, DEMO_LAYOUT, STARTER_CARS, USE_DEFAULT, DashState, DemoDash,
+                     NativeDash, debug_lines, layout_for, suggested_dash)
 from .payload import VARS, DASHES_DIR, build_data, build_payload, dash_file_for
 
 
@@ -146,7 +146,8 @@ class DashOverlay(base.Overlay):
     title = "Dash"
     DEFAULTS = {"enabled": True, "hotkey": "ctrl+shift+d", "x": None, "y": None, "width": 800, "height": 507,
                 "default_dash": "none",   # cars without their own choice get no dash
-                "cars": None}             # {car path: {"name", "dash"}}; None = not set up yet
+                "cars": None,             # {car path: {"name", "dash"}}; None = not set up yet
+                "offered": []}            # dashes already given to their cars once (see _offer_new_dashes)
     VARS = VARS
 
     def start(self):
@@ -159,6 +160,7 @@ class DashOverlay(base.Overlay):
         if not isinstance(self.cfg.get("cars"), dict):      # first start with per-car dashes
             self.cfg["cars"] = copy.deepcopy(STARTER_CARS)
             self.app.save_config_soon()
+        self._offer_new_dashes()
         self.state = DashState()
         self.demo = None        # DemoDash in demo mode / layout mode
         s = self.app.server
@@ -243,13 +245,33 @@ class DashOverlay(base.Overlay):
         name = frame.session.get("car_name") or path
         entry = cars.get(path)
         if entry is None:
-            cars[path] = {"name": name, "dash": USE_DEFAULT}
+            cars[path] = {"name": name, "dash": suggested_dash(path) or USE_DEFAULT}
             print(f"[dash] new car on the dash list: {name} ({path})")
         elif entry.get("name") != name:
             entry["name"] = name
         else:
             return
         self.app.save_config_soon()
+
+    def _offer_new_dashes(self):
+        """Once per new dash: a car it's made for that's still on Default gets it.
+        After that the user's choice stands (setting it back to Default sticks)."""
+        offered = self.cfg.setdefault("offered", [])
+        if not offered:                       # dashes that existed before this was added
+            offered.append("lmp3")
+        changed = False
+        for dash_id, cls in DASH_LAYOUTS.items():
+            if dash_id in offered:
+                continue
+            offered.append(dash_id)
+            changed = True
+            for path in cls.CARS:
+                entry = self.cfg["cars"].get(path)
+                if entry and entry.get("dash", USE_DEFAULT) == USE_DEFAULT:
+                    entry["dash"] = dash_id
+                    print(f"[dash] {entry.get('name') or path} now uses the new {cls.NAME} dash")
+        if changed:
+            self.app.save_config_soon()
 
     def _pick_layout(self):
         self.layout = layout_for(self.car_path, self.cfg["cars"], self.cfg["default_dash"])

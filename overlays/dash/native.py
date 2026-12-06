@@ -16,6 +16,7 @@ page. DASH_LAYOUTS lists them by id; which car gets which (or no dash at all) is
 user's choice in Settings -> Dash -> Dash per car (see dash_choice / layout_for).
 """
 import math
+import re
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QRegion
@@ -62,6 +63,16 @@ def lap_time(v):
     if txt.startswith("60"):          # 59.996 rounds up
         m, txt = m + 1, "0.00"
     return f"{m}:{'0' if float(txt) < 10 else ''}{txt}"
+
+
+def lap_time_ms(v):
+    """00:01.000 (the P217 wheel's style)."""
+    s = _num(v)
+    if not math.isfinite(s) or s <= 0:
+        return "--:--.---"
+    ms = _round(s * 1000)
+    m, r = divmod(ms, 60000)
+    return f"{m:02d}:{r // 1000:02d}.{r % 1000:03d}"
 
 
 def map_value(v):
@@ -118,6 +129,9 @@ class DemoDash:
             "BrakeBias": 59.0, "ThrottlePct": 0.4, "dcTractionControl": 3, "dcThrottleShape": 4,
             "dcRainLight": 0, "DriverCarSLFirstRPM": 5600, "DriverCarSLLastRPM": 7000,
             "DriverCarSLBlinkRPM": 7200,
+            "SessionType": "Race", "CurrentLapTime": el % 102.4, "OilTemperature": 173,
+            "ClutchPct": 0, "Units": "imperial", "dcTractionControl2": 2, "dcEngineMode": 1,
+            "dcPowerSteering": 3,
         }
 
 
@@ -150,18 +164,19 @@ class Text:
     """
 
     def __init__(self, x, y, size, text="", key=None, w=None, align="l", color="#d8d8d8",
-                 spacing=3.0, line=None):
+                 spacing=3.0, line=None, italic=False):
         self.x, self.y, self.w, self.size = x, y, w, size
         self.text, self.key, self.align, self.color = text, key, align, color
-        self.spacing, self.line = spacing, line
+        self.spacing, self.line, self.italic = spacing, line, italic
 
 
-def label(x, y, text, w=None, align="l", size=15):
-    return Text(x, y, size, text, w=w, align=align, color="#d4d4d4", spacing=0.5)
+def label(x, y, text, w=None, align="l", size=15, color="#d4d4d4", italic=False):
+    return Text(x, y, size, text, w=w, align=align, color=color, spacing=0.5, italic=italic)
 
 
-def value(key, x, y, size, w=None, align="l", color="#d8d8d8", spacing=3.0, line=None):
-    return Text(x, y, size, key=key, w=w, align=align, color=color, spacing=spacing, line=line)
+def value(key, x, y, size, w=None, align="l", color="#d8d8d8", spacing=3.0, line=None, italic=False):
+    return Text(x, y, size, key=key, w=w, align=align, color=color, spacing=spacing, line=line,
+                italic=italic)
 
 
 def shifted(items, dx, dy):
@@ -188,6 +203,10 @@ class Layout:
         return "#2FD14A" if n <= 4 else "#FFC61A" if n <= 7 else "#FF3030"
 
     pages = {}             # page name -> list of Box / Text in screen coordinates
+                           # (negative y = the bar above the screen, beside the shift lights)
+    WAITING = None         # values shown before iRacing connects (None = WAITING_VALUES)
+    CARS = ()              # iRacing car paths this dash is made for: offered to them by default
+    CONTROLS = {}          # value key -> regex for the car's dc… variable (in-car settings)
 
 
 class Lmp3Layout(Layout):
@@ -275,10 +294,137 @@ class Lmp3Layout(Layout):
     }
 
 
+def line(x, y, w, h, color="#4a4a4a"):
+    """A thin separator (a filled rectangle)."""
+    return Box(x, y, w, h, fill=color)
+
+
+def leds_side(lit):
+    """The P217 wheel's three-LED clusters beside the shift lights (lit green on the limiter)."""
+    fill, border = ("#2FD14A", "#2FD14A") if lit else (Layout.LED_OFF, Layout.LED_OFF_BORDER)
+    out = []
+    for x, y in ((40, -61), (16, -42), (40, -23), (742, -61), (766, -42), (742, -23)):
+        out.append(Box(x, y, 20, 20, fill=fill, border=border, width=2, radius=10))
+    return out
+
+
+class Lmp2Layout(Layout):
+    """Dallara P217 (LMP2), Cosworth wheel display; from the user's in-car screenshots.
+
+    Page 1 (race) and the pit limiter page. Fuel and the bottom row follow iRacing's P217
+    manual: LIVE FUEL = fuel in the tank, LAP FUEL = laps of fuel left, SLIP = TC slip,
+    EPS = power steering (pit change only), TPS = throttle shape, ENG = engine mode,
+    GAIN = TC gain.
+    """
+    NAME = "LMP2 (Dallara P217)"
+    CARS = ("dallarap217",)
+    FLASH = "#2AA8FF"
+    GRID = "#4a4a4a"
+    YEL, ORG, GRN, RED, BLU, MAG = "#d8c838", "#e09a2a", "#3cbf5a", "#e0403a", "#4f6ff0", "#d040d0"
+    PIT_GREEN = "#2f9c48"
+
+    # Which dc… variable feeds each setting box (first match wins; "-" if the car has none).
+    CONTROLS = {
+        "slip": r"^dcTractionControl$",
+        "gain": r"^dcTractionControl2$|TCGain|TractionControlGain",
+        "tps": r"^dcThrottleShape$|ThrottleMap",
+        "eps": r"PowerSteer|Steering",
+        "eng": r"EngineMode|EngineMap|FuelMixture|EnginePower",
+    }
+
+    WAITING = (("bias", "-"), ("clutch", "0"), ("diff", ""), ("ect_label", "ECT"), ("eng", "-"),
+               ("eps", "-"), ("fuel_laps", "-"), ("fuel_level", "-"), ("gain", "-"),
+               ("gear", "N"), ("lap_now", "--:--.---"), ("last_ms", "--:--.---"), ("oil_t", "-"),
+               ("rpm", "0"), ("session", ""), ("slip", "-"), ("speed", "0"), ("tfl", "--.-"),
+               ("tfr", "--.-"), ("throttle", "0"), ("tps", "-"), ("trl", "--.-"), ("trr", "--.-"),
+               ("water", "-"))
+
+    @staticmethod
+    def led_color(n):
+        return "#2FD14A" if n <= 2 else "#FF3A1A" if n <= 7 else "#2AA8FF"
+
+    @classmethod
+    def _gear_box(cls, x, w, h):
+        return [Box(x, 0, w, h, border="#c8b818", width=5),
+                value("rpm", x, 8, 34, w=w, align="c", color="#e0e0e0", spacing=1),
+                value("gear", x, 46, 236, w=w, align="c", color="#e6e6e6", spacing=0, line=262)]
+
+    @staticmethod
+    def _setting(key, text, x, color):
+        return [label(x, 332, text, w=84, align="c", size=18, color="#cfcfcf", italic=True),
+                Box(x, 354, 84, 80, border=color, width=4),
+                value(key, x, 360, 50, w=84, align="c", color="#e4e4e4", spacing=0, line=68)]
+
+
+L2 = Lmp2Layout
+Lmp2Layout.pages = {
+    "main": leds_side(False) + [
+        Box(0, 0, 800, 443, fill="#060606", radius=6),
+        value("session", 0, 4, 28, w=308, align="c", color="#bdbdbd", spacing=1),
+        # left block
+        line(0, 46, 308, 2), line(0, 137, 308, 2), line(0, 228, 308, 2), line(0, 321, 308, 2),
+        line(148, 46, 2, 92), line(156, 228, 2, 94),
+        label(14, 52, "SPEED", size=19, color=L2.YEL, italic=True),
+        value("speed", 0, 76, 54, w=148, align="c", spacing=1),
+        label(162, 52, "LIVE FUEL", size=19, color=L2.ORG, italic=True),
+        value("fuel_level", 150, 76, 54, w=158, align="c", spacing=1),
+        label(14, 143, "BRAKE BALANCE", size=19, color=L2.GRN, italic=True),
+        value("bias", 0, 164, 58, w=270, align="c", spacing=1),
+        label(14, 234, "OIL T", w=134, align="c", size=19, color=L2.RED, italic=True),
+        value("oil_t", 0, 258, 54, w=156, align="c", spacing=1),
+        label(166, 234, "WATER T", w=134, align="c", size=19, color=L2.BLU, italic=True),
+        value("water", 158, 258, 54, w=150, align="c", spacing=1),
+        # gear
+        *Lmp2Layout._gear_box(308, 188, 323),
+        # right block
+        line(496, 12, 304, 2), line(496, 103, 304, 2), line(496, 198, 304, 2), line(496, 292, 304, 2),
+        line(646, 12, 2, 92),
+        label(506, 18, "LAP FUEL", size=19, color="#9a9a9a", italic=True),
+        value("fuel_laps", 496, 40, 54, w=150, align="c", spacing=1),
+        label(648, 18, "DELTA", w=142, align="r", size=19, color=L2.GRN, italic=True),
+        value("diff", 648, 42, 48, w=152, align="c", spacing=1),
+        label(496, 109, "LAP TIME", w=294, align="r", size=19, color=L2.GRN, italic=True),
+        value("lap_now", 496, 128, 60, w=294, align="r", spacing=1),
+        label(496, 204, "LAST", w=294, align="r", size=19, color=L2.MAG, italic=True),
+        value("last_ms", 496, 222, 60, w=294, align="r", spacing=1),
+        # settings row
+        line(12, 326, 776, 2, "#cfcfcf"),
+        *Lmp2Layout._setting("slip", "SLIP", 112, "#d02828"),
+        *Lmp2Layout._setting("eps", "EPS", 244, "#d0c020"),
+        *Lmp2Layout._setting("tps", "TPS", 376, "#e8a0c0"),
+        *Lmp2Layout._setting("eng", "ENG", 506, "#3a48d8"),
+        *Lmp2Layout._setting("gain", "GAIN", 636, "#2aa040"),
+    ],
+    "pit": leds_side(True) + [
+        Box(0, 0, 800, 443, fill="#060606", radius=6),
+        label(0, 14, "PIT LANE", w=308, align="c", size=24, color=L2.GRN),
+        Box(2, 46, 306, 128, fill=L2.PIT_GREEN),
+        value("speed", 2, 56, 96, w=306, align="c", color="#ececec", spacing=1, line=108),
+        *Lmp2Layout._gear_box(310, 172, 320),
+        label(490, 38, "THROTTLE (%)", w=296, align="r", size=19, color=L2.YEL, italic=True),
+        value("throttle", 482, 62, 84, w=318, align="c", spacing=1, line=100),
+        line(0, 176, 310, 2), line(482, 176, 318, 2), line(0, 320, 800, 2),
+        label(12, 182, "CLUTCH P", size=19, color=L2.YEL, italic=True),
+        value("clutch", 0, 214, 56, w=160, align="c", spacing=1),
+        line(160, 178, 3, 142, "#d02828"),
+        label(172, 182, "BALANCE", size=19, color=L2.RED, italic=True),
+        value("bias", 163, 214, 56, w=147, align="c", spacing=1),
+        label(492, 182, "Tires  P", size=19, color=L2.YEL),
+        value("tfl", 490, 214, 32, spacing=0), value("tfr", 564, 214, 32, spacing=0),
+        value("trl", 490, 264, 32, spacing=0), value("trr", 564, 264, 32, spacing=0),
+        line(642, 178, 3, 142, L2.BLU),
+        value("ect_label", 654, 182, 19, color=L2.BLU, spacing=0.5),
+        value("water", 645, 214, 56, w=155, align="c", spacing=1),
+        Box(14, 328, 786, 100, fill=L2.PIT_GREEN, radius=4),
+        Text(14, 328, 62, "Pit Limiter ON", w=786, align="c", color="#dcdcdc", spacing=0, line=100),
+    ],
+}
+
+
 # ---- which dash for which car --------------------------------------------------------
 # Dash layouts the user can assign, by id (the id is what config.json stores).
 # A new dash = a Layout class with a NAME, added here.
-DASH_LAYOUTS = {"lmp3": Lmp3Layout}
+DASH_LAYOUTS = {"lmp3": Lmp3Layout, "lmp2": Lmp2Layout}
 NO_DASH = "none"            # a car (or every unassigned car) with no overlay dash
 USE_DEFAULT = "default"     # a car that follows "Every other car"
 DEMO_LAYOUT = Lmp3Layout    # shown in demo mode, and in layout mode when the car has no dash
@@ -296,6 +442,14 @@ def dash_choice(car_path, cars, default):
     return choice if choice in DASH_LAYOUTS else NO_DASH
 
 
+def suggested_dash(car_path):
+    """The dash made for this car (its CARS list), or None."""
+    for dash_id, cls in DASH_LAYOUTS.items():
+        if car_path and car_path in cls.CARS:
+            return dash_id
+    return None
+
+
 def layout_for(car_path, cars, default):
     """The Layout class for this car, or None for no dash."""
     return DASH_LAYOUTS.get(dash_choice(car_path, cars, default))
@@ -311,6 +465,7 @@ class DashState:
 
     def __init__(self):
         self.fuel = FuelTracker()
+        self._controls = {}         # (layout, dc names) -> {value key: dc name}
 
     def reset(self):
         self.fuel.reset()
@@ -318,7 +473,8 @@ class DashState:
     def compute(self, d, layout, now):
         """(page, values, colours, leds) for data dict `d`; d=None means waiting for iRacing."""
         if d is None:
-            return ("main", WAITING_VALUES, (("rain", "#6cc46c"),), (layout.LED_OFF,) * layout.LEDS, True)
+            return ("main", layout.WAITING or WAITING_VALUES, (("rain", "#6cc46c"),),
+                    (layout.LED_OFF,) * layout.LEDS, True)
         g = d.get
         rpm = _num(g("Rpms"))
         rpm = 0.0 if not math.isfinite(rpm) else rpm
@@ -345,7 +501,20 @@ class DashState:
             "rain": "-" if rain is None else ("ON" if rain_on else "OFF"),
             "bias": fixed(g("BrakeBias"), 1),
             "pedal": fixed(g("ThrottlePct"), 1),
+            # LMP2 (and any later dash)
+            "session": str(g("SessionType") or "").upper(),
+            "lap_now": lap_time_ms(g("CurrentLapTime")),
+            "last_ms": lap_time_ms(g("LastLapTime")),
+            "fuel_level": fixed(g("Fuel"), 1),
+            "fuel_laps": (f"{_num(g('Fuel')) / self.fuel.last_lap:.1f}"
+                          if self.fuel.last_lap > 0 and math.isfinite(_num(g("Fuel"))) else "-"),
+            "oil_t": fixed(g("OilTemperature"), 0),
+            "throttle": fixed(g("ThrottlePct"), 0),
+            "clutch": fixed(g("ClutchPct"), 0),
+            "ect_label": "ECT (°F)" if g("Units") == "imperial" else "ECT (°C)",
         }
+        for key, name in self._control_names(d, layout).items():
+            vals[key] = map_value(g(name)) if name else "-"
         colors = {"rain": RAIN_ON if rain_on else RAIN_OFF}
         if vals["diff"]:
             colors["diff"] = DIFF_FASTER if delta < 0 else DIFF_SLOWER
@@ -353,6 +522,20 @@ class DashState:
         leds = self._leds(rpm, _num(g("DriverCarSLFirstRPM")), _num(g("DriverCarSLLastRPM")),
                           _num(g("DriverCarSLBlinkRPM")), _num(g("MaxRpm")), layout, now)
         return (page, tuple(sorted(vals.items())), tuple(sorted(colors.items())), leds, False)
+
+    def _control_names(self, d, layout):
+        """Which of the car's dc… variables feeds each of the layout's setting boxes."""
+        if not layout.CONTROLS:
+            return {}
+        dc = tuple(sorted(k for k in d if k.startswith("dc")))
+        key = (layout, dc)
+        found = self._controls.get(key)
+        if found is None:
+            found = {}
+            for vkey, pattern in layout.CONTROLS.items():
+                found[vkey] = next((n for n in dc if re.search(pattern, n, re.I)), None)
+            self._controls[key] = found
+        return found
 
     @staticmethod
     def _leds(rpm, first, last, blink, max_rpm, layout, now):
@@ -456,8 +639,8 @@ class NativeDash(QWidget):
         return rects
 
     # ---- drawing helpers ------------------------------------------------------------
-    def _font(self, size, spacing, mono=False):
-        key = (size, spacing, mono)
+    def _font(self, size, spacing, mono=False, italic=False):
+        key = (size, spacing, mono, italic)
         f = self._fonts.get(key)
         if f is None:
             f = QFont()
@@ -466,6 +649,7 @@ class NativeDash(QWidget):
             else:
                 f.setFamilies(FONT_FAMILIES)
             f.setPixelSize(size)
+            f.setItalic(italic)
             f.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
             f.setHintingPreference(QFont.PreferNoHinting)   # it's drawn scaled
             self._fonts[key] = f
@@ -474,7 +658,7 @@ class NativeDash(QWidget):
     def _draw_text(self, p, t, text, color):
         if not text:
             return
-        p.setFont(self._font(t.size, t.spacing))
+        p.setFont(self._font(t.size, t.spacing, italic=t.italic))
         p.setPen(QColor(color))
         fm = p.fontMetrics()
         line = t.line or fm.height()

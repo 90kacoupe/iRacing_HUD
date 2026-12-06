@@ -62,7 +62,7 @@ def read_session(ir, prev=None, drivers_due=True):
     DRIVERS_EVERY_S). `prev` is the last result.
     """
     s = {"car_path": None, "car_name": None, "shift": {}, "rain_var": None,
-         "all_vars": [], "track_len_m": 0.0, "drivers": {}, "est_lap_s": 0.0, "session_type": "",
+         "all_vars": [], "dc_vars": (), "track_len_m": 0.0, "drivers": {}, "est_lap_s": 0.0, "session_type": "",
          "session_key": session_key(ir)}
     new_session = not prev or prev.get("session_key") != s["session_key"]
     driver_keys = ("car_path", "car_name", "shift", "est_lap_s", "drivers")
@@ -92,6 +92,7 @@ def read_session(ir, prev=None, drivers_due=True):
     try:
         names = sorted(getattr(ir, "_var_headers_dict", {}) or {})
         s["all_vars"] = names
+        s["dc_vars"] = tuple(n for n in names if n.startswith("dc"))   # the car's in-car controls
         for n in names:
             if re.search(r"rain.?light", n, re.I):
                 s["rain_var"] = n
@@ -186,8 +187,9 @@ class IRacingTelemetry:
                         if due:
                             last_drivers = now
                     names = self.var_names
-                    if session.get("rain_var"):
-                        names = names | {session["rain_var"]}
+                    if session.get("rain_var") or session.get("dc_vars"):
+                        names = names | set(session.get("dc_vars") or ()) | (
+                            {session["rain_var"]} if session.get("rain_var") else set())
                     values = {n: _get(ir, n) for n in names}
                 finally:
                     ir.unfreeze_var_buffer_latest()

@@ -59,6 +59,11 @@ in-sim dash isn't on the wheel, like the Corvette GT3: leave them on No dash.
 With no dash for the car, the hide/show hotkey does nothing; layout mode still shows the dash so
 you can place it.
 
+Dashes so far: **LMP3** (Ligier JS P320) and **LMP2** (Dallara P217, the Cosworth wheel display:
+race page and pit limiter page). A car a dash is made for gets it automatically; you can still
+change it. The LMP2's SLIP / EPS / TPS / ENG / GAIN boxes show the car's in-car settings, or "-"
+if iRacing doesn't report that one; the dash's **Debug view** lists every setting iRacing reports.
+
 ## Moving things
 - **Dash:** drag it to move, mouse wheel to resize. Right-click it for more.
   Clicking it never takes focus away from iRacing.
