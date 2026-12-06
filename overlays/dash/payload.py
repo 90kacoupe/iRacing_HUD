@@ -12,7 +12,7 @@ VARS = ("DisplayUnits", "Gear", "Speed", "FuelLevel", "OilPress", "WaterTemp",
         "LapDeltaToSessionBestLap", "LapDeltaToSessionBestLap_OK", "RPM", "LapLastLapTime",
         "LapBestLapTime", "LapCompleted", "dcTractionControl", "dcThrottleShape",
         "IsOnTrack", "IsReplayPlaying", "EngineWarnings", "dcBrakeBias", "Throttle",
-        "OilTemp", "LapCurrentLapTime", "Clutch")
+        "OilTemp", "LapCurrentLapTime", "Clutch", "ThrottleRaw")
 
 
 def build_payload(frame, units_setting="auto"):
@@ -67,6 +67,8 @@ def build_data(frame, units_setting="auto"):
     oil_t, clutch = v("OilTemp"), v("Clutch")
     data["OilTemperature"] = None if oil_t is None else (oil_t * 9 / 5 + 32 if imp else oil_t)
     data["CurrentLapTime"] = v("LapCurrentLapTime")
+    raw = v("ThrottleRaw")
+    data["ThrottleRawPct"] = None if raw is None else raw * 100        # the pedal, before TC/limiter
     data["ClutchPct"] = None if clutch is None else (1 - clutch) * 100   # pedal pressed, %
     data["SessionType"] = frame.session.get("session_type") or ""
     for name in frame.session.get("dc_vars") or ():                       # every in-car control

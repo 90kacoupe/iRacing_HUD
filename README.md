@@ -63,6 +63,10 @@ Dashes so far: **LMP3** (Ligier JS P320) and **LMP2** (Dallara P217, the Coswort
 race page and pit limiter page). A car a dash is made for gets it automatically; you can still
 change it. The LMP2's SLIP / EPS / TPS / ENG / GAIN boxes show the car's in-car settings, or "-"
 if iRacing doesn't report that one; the dash's **Debug view** lists every setting iRacing reports.
+The P217's three lights each side of the shift lights: the outer one is traction control (red
+while TC cuts in, estimated from the throttle the car uses dropping below your pedal), the inner
+two are wheel lockup, which stay dark (iRacing gives no wheel speeds). All six are green on the
+pit limiter.
 
 ## Moving things
 - **Dash:** drag it to move, mouse wheel to resize. Right-click it for more.

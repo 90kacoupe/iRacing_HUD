@@ -207,6 +207,13 @@ class Layout:
     WAITING = None         # values shown before iRacing connects (None = WAITING_VALUES)
     CARS = ()              # iRacing car paths this dash is made for: offered to them by default
     CONTROLS = {}          # value key -> regex for the car's dc… variable (in-car settings)
+    CONTROL_FIXED = {}     # value key -> text when the car has no such variable
+    SIDE_LEDS = ()         # extra round lights (x, y, size) in canvas coordinates, after the shift lights
+
+    @classmethod
+    def side_led_colors(cls, d, state):
+        """Colours of SIDE_LEDS for data `d` (d=None: waiting for iRacing)."""
+        return (cls.LED_OFF,) * len(cls.SIDE_LEDS)
 
 
 class Lmp3Layout(Layout):
@@ -299,19 +306,14 @@ def line(x, y, w, h, color="#4a4a4a"):
     return Box(x, y, w, h, fill=color)
 
 
-def leds_side(lit):
-    """The P217 wheel's three-LED clusters beside the shift lights (lit green on the limiter)."""
-    fill, border = ("#2FD14A", "#2FD14A") if lit else (Layout.LED_OFF, Layout.LED_OFF_BORDER)
-    out = []
-    for x, y in ((40, -61), (16, -42), (40, -23), (742, -61), (766, -42), (742, -23)):
-        out.append(Box(x, y, 20, 20, fill=fill, border=border, width=2, radius=10))
-    return out
-
-
 class Lmp2Layout(Layout):
     """Dallara P217 (LMP2), Cosworth wheel display; from the user's in-car screenshots.
 
-    Page 1 (race) and the pit limiter page. Fuel and the bottom row follow iRacing's P217
+    Page 1 (race) and the pit limiter page. The two 3-light clusters beside the shift lights
+    (manual): outer = traction control (red while TC cuts in), inner = lockup of that side's
+    front (upper) and rear (lower) wheel. iRacing gives no wheel speeds, so the lockup lights
+    stay dark; TC is estimated (see DashState.tc_active). All six are green on the limiter
+    (as in the user's screenshot). Fuel and the bottom row follow iRacing's P217
     manual: LIVE FUEL = fuel in the tank, LAP FUEL = laps of fuel left, SLIP = TC slip,
     EPS = power steering (pit change only), TPS = throttle shape, ENG = engine mode,
     GAIN = TC gain.
@@ -331,6 +333,20 @@ class Lmp2Layout(Layout):
         "eps": r"PowerSteer|Steering",
         "eng": r"EngineMode|EngineMap|FuelMixture|EnginePower",
     }
+    CONTROL_FIXED = {"eng": "1"}     # P217: engine mode isn't reported and can't be changed
+
+    # left cluster: outer TC, inner LF (upper) / LR (lower); right cluster mirrored
+    SIDE_LEDS = ((16, 22, 20), (40, 3, 20), (40, 41, 20), (766, 22, 20), (742, 3, 20), (742, 41, 20))
+
+    @classmethod
+    def side_led_colors(cls, d, state):
+        off = cls.LED_OFF
+        if d is None:
+            return (off,) * 6
+        if _num(d.get("PitLimiter")) > 0:
+            return ("#2FD14A",) * 6
+        tc = "#FF3030" if state.tc_active else off
+        return (tc, off, off, tc, off, off)
 
     WAITING = (("bias", "-"), ("clutch", "0"), ("diff", ""), ("ect_label", "ECT"), ("eng", "-"),
                ("eps", "-"), ("fuel_laps", "-"), ("fuel_level", "-"), ("gain", "-"),
@@ -358,7 +374,7 @@ class Lmp2Layout(Layout):
 
 L2 = Lmp2Layout
 Lmp2Layout.pages = {
-    "main": leds_side(False) + [
+    "main": [
         Box(0, 0, 800, 443, fill="#060606", radius=6),
         value("session", 0, 4, 28, w=308, align="c", color="#bdbdbd", spacing=1),
         # left block
@@ -395,7 +411,7 @@ Lmp2Layout.pages = {
         *Lmp2Layout._setting("eng", "ENG", 506, "#3a48d8"),
         *Lmp2Layout._setting("gain", "GAIN", 636, "#2aa040"),
     ],
-    "pit": leds_side(True) + [
+    "pit": [
         Box(0, 0, 800, 443, fill="#060606", radius=6),
         label(0, 14, "PIT LANE", w=308, align="c", size=24, color=L2.GRN),
         Box(2, 46, 306, 128, fill=L2.PIT_GREEN),
@@ -463,18 +479,31 @@ DIFF_FASTER, DIFF_SLOWER = "#3CCF5A", "#FF4040"
 class DashState:
     """Turns a /data-style dict into what's on screen. Equal states draw identically."""
 
+    # Traction control "cutting in", estimated: the throttle the car uses is clearly below the
+    # pedal while not on the limiter, in gear and moving, and not just after a gear change
+    # (shift cuts). Held on briefly so it doesn't flicker. Unconfirmed against iRacing.
+    TC_CUT_PCT = 3.0        # throttle this many points below the pedal
+    TC_MIN_PEDAL_PCT = 5.0
+    TC_SHIFT_IGNORE_S = 0.3
+    TC_HOLD_S = 0.15
+
     def __init__(self):
         self.fuel = FuelTracker()
+        self.tc_active = False
+        self._tc_until = 0.0
+        self._last_gear = None
+        self._gear_changed_at = -1e9
         self._controls = {}         # (layout, dc names) -> {value key: dc name}
 
     def reset(self):
         self.fuel.reset()
+        self.tc_active, self._tc_until = False, 0.0
 
     def compute(self, d, layout, now):
         """(page, values, colours, leds) for data dict `d`; d=None means waiting for iRacing."""
         if d is None:
             return ("main", layout.WAITING or WAITING_VALUES, (("rain", "#6cc46c"),),
-                    (layout.LED_OFF,) * layout.LEDS, True)
+                    (layout.LED_OFF,) * layout.LEDS + layout.side_led_colors(None, self), True)
         g = d.get
         rpm = _num(g("Rpms"))
         rpm = 0.0 if not math.isfinite(rpm) else rpm
@@ -514,14 +543,32 @@ class DashState:
             "ect_label": "ECT (°F)" if g("Units") == "imperial" else "ECT (°C)",
         }
         for key, name in self._control_names(d, layout).items():
-            vals[key] = map_value(g(name)) if name else "-"
+            vals[key] = map_value(g(name)) if name else layout.CONTROL_FIXED.get(key, "-")
         colors = {"rain": RAIN_ON if rain_on else RAIN_OFF}
         if vals["diff"]:
             colors["diff"] = DIFF_FASTER if delta < 0 else DIFF_SLOWER
         page = "pit" if _num(g("PitLimiter")) > 0 else "main"
         leds = self._leds(rpm, _num(g("DriverCarSLFirstRPM")), _num(g("DriverCarSLLastRPM")),
                           _num(g("DriverCarSLBlinkRPM")), _num(g("MaxRpm")), layout, now)
+        if layout.SIDE_LEDS:
+            self._update_tc(d, now)
+            leds = leds + layout.side_led_colors(d, self)
         return (page, tuple(sorted(vals.items())), tuple(sorted(colors.items())), leds, False)
+
+    def _update_tc(self, d, now):
+        g = d.get
+        gear = g("Gear")
+        if gear != self._last_gear:
+            self._last_gear, self._gear_changed_at = gear, now
+        raw, used = _num(g("ThrottleRawPct")), _num(g("ThrottlePct"))
+        tc_on = g("dcTractionControlToggle") in (None, True, 1, 1.0)    # no toggle = always on
+        cutting = (tc_on and math.isfinite(raw) and math.isfinite(used)
+                   and raw >= self.TC_MIN_PEDAL_PCT and raw - used >= self.TC_CUT_PCT
+                   and not _num(g("PitLimiter")) > 0 and str(gear).isdigit() and int(gear) > 0
+                   and _num(g("Speed")) > 5 and now - self._gear_changed_at > self.TC_SHIFT_IGNORE_S)
+        if cutting:
+            self._tc_until = now + self.TC_HOLD_S
+        self.tc_active = now < self._tc_until
 
     def _control_names(self, d, layout):
         """Which of the car's dc… variables feeds each of the layout's setting boxes."""
@@ -722,7 +769,10 @@ class NativeDash(QWidget):
                 border = QColor(L.LED_OFF_BORDER) if c == L.LED_OFF else col
                 r = QRectF(x0 + i * (L.LED_SIZE + L.LED_GAP), y0, L.LED_SIZE, L.LED_SIZE) \
                     .adjusted(1.5, 1.5, -1.5, -1.5)
-                p.setPen(QPen(border, 3))
+                if i >= L.LEDS:                       # the layout's side lights
+                    x, y, size = L.SIDE_LEDS[i - L.LEDS]
+                    r = QRectF(x, y, size, size).adjusted(1, 1, -1, -1)
+                p.setPen(QPen(border, 3 if i < L.LEDS else 2))
                 p.setBrush(col)
                 p.drawEllipse(r)
 
